@@ -31,7 +31,7 @@ def _show_fleets(result):
     st.markdown("### Fleet / Formation Detection (DBSCAN)")
     fleets = result.get("fleets", [])
     if not fleets:
-        st.info("No fleet formations detected. Need 3+ ships in proximity.")
+        st.info("No fleet formations detected. Need 2+ ships in proximity.")
         return
 
     for f in fleets:

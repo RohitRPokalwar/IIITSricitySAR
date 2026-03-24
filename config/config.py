@@ -17,9 +17,9 @@ MOCK_AIS_PATH = DATA_DIR / "mock_ais.csv"
 ZONES_PATH = PROJECT_ROOT / "config" / "zones.json"
 
 # ── Model Settings ─────────────────────────────────────────────────────────
-YOLO_WEIGHTS = MODELS_DIR / "yolov8n_sar.pt"
+YOLO_WEIGHTS = MODELS_DIR / "yolov8s_sar.pt"
 CLASSIFIER_WEIGHTS = MODELS_DIR / "ship_classifier.pt"
-YOLO_PRETRAINED = "yolov8n.pt"  # Base pretrained weights for fine-tuning
+YOLO_PRETRAINED = "yolov8s.pt"  # Base pretrained weights for fine-tuning
 
 # ── Detection Settings ─────────────────────────────────────────────────────
 CONFIDENCE_THRESHOLD = 0.25
@@ -58,8 +58,8 @@ MAX_ALERT_LOG_SIZE = 500
 AIS_MATCH_RADIUS_METERS = 500
 
 # ── Fleet Detection (DBSCAN) ──────────────────────────────────────────────
-FLEET_DBSCAN_EPS = 50          # pixels
-FLEET_DBSCAN_MIN_SAMPLES = 3
+FLEET_DBSCAN_EPS = 100          # pixels
+FLEET_DBSCAN_MIN_SAMPLES = 2
 
 # ── Trajectory Prediction (Kalman) ────────────────────────────────────────
 KALMAN_PREDICT_STEPS = 10
@@ -82,7 +82,7 @@ DASHBOARD_THEME = "dark"
 
 # ── Training Settings ─────────────────────────────────────────────────────
 TRAIN_EPOCHS = 50
-TRAIN_BATCH_SIZE = 16
+TRAIN_BATCH_SIZE = 4
 TRAIN_IMAGE_SIZE = 640
 TRAIN_PATIENCE = 10
 

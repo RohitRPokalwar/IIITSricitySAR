@@ -100,8 +100,8 @@ class ShipDetector:
             logger.info(f"Loading model weights from: {weights_path}")
             self.model = YOLO(weights_path)
         else:
-            logger.info("Loading pretrained YOLOv8n weights")
-            self.model = YOLO("models/runs/yolov8n_sar3/weights/best.pt")
+            logger.info("Loading pretrained YOLOv8s weights")
+            self.model = YOLO("models/runs/yolov8s_sar3/weights/best.pt")
         
         logger.info(f"Detector initialized: conf={confidence}, iou={iou_threshold}, device={device}")
     

@@ -39,18 +39,19 @@ def train(args):
         imgsz=args.imgsz or TRAIN_IMAGE_SIZE,
         device=args.device,
         project=str(MODELS_DIR / "runs"),
-        name="yolov8n_sar",
+        name="yolov8s_sar",
         patience=10,
         save=True,
         plots=True,
         verbose=True,
+        workers=0,  # Fixes MemoryError on Windows
     )
 
     # Copy best weights
-    best_weights = MODELS_DIR / "runs" / "yolov8n_sar" / "weights" / "best.pt"
+    best_weights = MODELS_DIR / "runs" / "yolov8s_sar" / "weights" / "best.pt"
     if best_weights.exists():
         import shutil
-        dest = MODELS_DIR / "yolov8n_sar.pt"
+        dest = MODELS_DIR / "yolov8s_sar.pt"
         shutil.copy2(str(best_weights), str(dest))
         print(f"\n✅ Best weights saved to: {dest}")
 
@@ -58,9 +59,9 @@ def train(args):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Train YOLOv8n for SAR ship detection")
+    parser = argparse.ArgumentParser(description="Train YOLOv8s for SAR ship detection")
     parser.add_argument("--data", type=str, required=True, help="Dataset YAML or directory path")
-    parser.add_argument("--model", type=str, default="yolov8n.pt", help="Base model")
+    parser.add_argument("--model", type=str, default="yolov8s.pt", help="Base model")
     parser.add_argument("--epochs", type=int, default=None)
     parser.add_argument("--batch", type=int, default=None)
     parser.add_argument("--imgsz", type=int, default=None)
