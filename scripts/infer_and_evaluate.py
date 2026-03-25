@@ -24,21 +24,94 @@ def run_inference(model_path, source_dir, conf_thresh=0.25):
     )
     
     total_images = len(results)
-    total_detections = 0
     images_with_ships = 0
     
+    import re
+    import numpy as np
+    
+    global_boxes = []
+    global_scores = []
+    
     for r in results:
-        num_boxes = len(r.boxes)
-        total_detections += num_boxes
-        if num_boxes > 0:
+        boxes = r.boxes
+        if len(boxes) > 0:
             images_with_ships += 1
+            
+            # Extract anchor coordinates from filename (e.g. tile_yY_xX.jpg) to reverse map global position
+            filename = os.path.basename(r.path)
+            match = re.search(r'y(\d+)_x(\d+)', filename)
+            if match:
+                ty = int(match.group(1))
+                tx = int(match.group(2))
+                
+                for b_idx, box in enumerate(boxes.xyxy):
+                    x1, y1, x2, y2 = box.cpu().numpy()
+                    conf = float(boxes.conf[b_idx].cpu().numpy())
+                    
+                    # 1. Absolute Confidence Filter
+                    if conf < 0.60:
+                        continue
+                        
+                    # 2. Shape Filter (Ships are elongated. Reject irregular box blobs where ratio < 1.2)
+                    w_box = x2 - x1
+                    h_box = y2 - y1
+                    ratio = max(w_box, h_box) / (min(w_box, h_box) + 1e-6)
+                    if ratio < 1.2:
+                        continue
+                        
+                    # 3. Dynamic Water Masking (Detect if background surrounding the detection is bright land)
+                    orig = r.orig_img
+                    bx1, by1 = max(0, int(x1)-30), max(0, int(y1)-30)
+                    bx2, by2 = min(orig.shape[1], int(x2)+30), min(orig.shape[0], int(y2)+30)
+                    if np.mean(orig[by1:by2, bx1:bx2]) > 55.0:
+                        continue
+                        
+                    gx1, gy1 = tx + x1, ty + y1
+                    gx2, gy2 = tx + x2, ty + y2
+                    
+                    global_boxes.append([gx1, gy1, gx2, gy2])
+                    global_scores.append(conf)
+            else:
+                # Fallback if filename format doesn't match
+                for b_idx, box in enumerate(boxes.xyxy):
+                    x1, y1, x2, y2 = box.cpu().numpy()
+                    conf = float(boxes.conf[b_idx].cpu().numpy())
+                    if conf < 0.60: continue
+                    global_boxes.append(box.cpu().numpy().tolist())
+                    global_scores.append(conf)
+
+    def compute_nms(boxes, scores, iou_threshold=0.20):
+        if len(boxes) == 0: return []
+        b = np.array(boxes)
+        s = np.array(scores)
+        x1, y1, x2, y2 = b[:, 0], b[:, 1], b[:, 2], b[:, 3]
+        areas = (x2 - x1) * (y2 - y1)
+        order = s.argsort()[::-1]
+        keep = []
+        while order.size > 0:
+            i = order[0]
+            keep.append(i)
+            xx1 = np.maximum(x1[i], x1[order[1:]])
+            yy1 = np.maximum(y1[i], y1[order[1:]])
+            xx2 = np.minimum(x2[i], x2[order[1:]])
+            yy2 = np.minimum(y2[i], y2[order[1:]])
+            w = np.maximum(0.0, xx2 - xx1)
+            h = np.maximum(0.0, yy2 - yy1)
+            inter = w * h
+            iou = inter / (areas[i] + areas[order[1:]] - inter + 1e-6)
+            inds = np.where(iou <= iou_threshold)[0]
+            order = order[inds + 1]
+        return keep
+
+    real_ship_count = len(compute_nms(global_boxes, global_scores))
             
     print("\n" + "="*40)
     print("INFERENCE SUMMARY:")
     print("="*40)
     print(f"Total tiles processed: {total_images}")
     print(f"Tiles containing ships: {images_with_ships}")
-    print(f"Total ships detected: {total_detections}")
+    print(f"Gross overlapping boxes detected: {len(global_boxes)}")
+    print(f"REAL unique ships detected (After NMS): {real_ship_count}")
     print("\nOutputs saved to: runs/detect/sentinel_inference/")
     
     if total_images == 0:

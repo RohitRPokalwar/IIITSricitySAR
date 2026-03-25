@@ -46,8 +46,6 @@ data/samples/
 *.rar
 
 # Models and runs
-models/runs/
-*.pt
 
 # Outputs
 outputs/
@@ -58,3 +56,22 @@ outputs/
 # OS Files
 .DS_Store
 Thumbs.db
+
+# Ultralytics & YOLOv8
+runs/
+datasets/
+wandb/
+
+# Secrets & Tokens
+.env
+hf.txt
+secrets.toml
+
+# Logs
+*.log
+logs/
+
+# Testing & Coverage
+.pytest_cache/
+.coverage
+htmlcov/

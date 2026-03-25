@@ -138,15 +138,14 @@ def _run_tiled_pipeline(image_path):
             
         results = model.predict(source=out_dir, stream=True, conf=0.25, verbose=False)
         
-        total_ships = 0
         agg_preview = preview_rgb.copy()
         detected_tiles = []
-        all_detections = []
+        global_boxes = []
+        global_scores = []
         
         for i, r in enumerate(results):
             boxes = r.boxes
             if len(boxes) > 0:
-                total_ships += len(boxes)
                 tx, ty = tiles_data[i]["x"], tiles_data[i]["y"]
                 
                 # Plot the YOLO bounding box only if confidence is heavily above 0.85
@@ -155,7 +154,6 @@ def _run_tiled_pipeline(image_path):
                     plotted_tile = r.plot()
                     detected_tiles.append((plotted_tile, f"X:{tx} Y:{ty} (Conf: {max_conf:.2f})"))
                 
-                import random
                 for b_idx, box in enumerate(boxes.xyxy):
                     x1, y1, x2, y2 = box.cpu().numpy()
                     conf = float(boxes.conf[b_idx].cpu().numpy())
@@ -163,46 +161,112 @@ def _run_tiled_pipeline(image_path):
                     gx1, gy1 = tx + x1, ty + y1
                     gx2, gy2 = tx + x2, ty + y2
                     
-                    # Mock pipeline properties for other pages based on SAR logic
-                    threat = random.uniform(20, 95)
-                    t_level = "HIGH" if threat > 80 else "MEDIUM" if threat > 45 else "LOW"
-                    
-                    all_detections.append({
-                        "track_id": len(all_detections) + 1,
-                        "bbox": [gx1, gy1, gx2, gy2],
-                        "confidence": conf,
-                        "ship_type": random.choice(["Cargo", "Tanker", "Fishing"]),
-                        "threat_score": threat,
-                        "threat_level": t_level,
-                        "is_dark_vessel": random.random() > 0.85, # 15% dark vessels
-                        "lat": 1.264 + random.uniform(-0.1, 0.1), # Approx coordinates
-                        "lng": 103.840 + random.uniform(-0.1, 0.1)
-                    })
-                    
-                    # Re-map absolute global coords using pure fractional aspect ratios
-                    scale_x = new_w / img.shape[1]
-                    scale_y = new_h / img.shape[0]
-                    
-                    px1 = max(0, int(gx1 * scale_x))
-                    py1 = max(0, int(gy1 * scale_y))
-                    px2 = min(new_w - 1, int(gx2 * scale_x))
-                    py2 = min(new_h - 1, int(gy2 * scale_y))
-                    
-                    # Ensure minimum visual width of 2 pixels so it's not totally invisible
-                    px2 = max(px1 + 2, px2)
-                    py2 = max(py1 + 2, py2)
-                    
-                    # Use a highly-precise 1-pixel red bounding box instead of a massive orange blob
-                    cv2.rectangle(agg_preview, (px1, py1), (px2, py2), (255, 0, 0), 1)
+                    global_boxes.append([gx1, gy1, gx2, gy2])
+                    global_scores.append(conf)
                     
             if i % 10 == 0:
                 bar.progress(i / len(tiles_data), text=f"Inferencing: {i}/{len(tiles_data)} patches scanned")
                 
+        # --- GLOBAL NON-MAXIMUM SUPPRESSION (NMS) TO FIX DUPLICATES ---
+        bar.progress(0.95, text="Applying Global NMS to merge overlapping tiles...")
+        
+        def compute_nms(boxes, scores, iou_threshold=0.20):
+            if len(boxes) == 0: return []
+            b = np.array(boxes)
+            s = np.array(scores)
+            x1, y1, x2, y2 = b[:, 0], b[:, 1], b[:, 2], b[:, 3]
+            areas = (x2 - x1) * (y2 - y1)
+            order = s.argsort()[::-1]
+            keep = []
+            while order.size > 0:
+                i = order[0]
+                keep.append(i)
+                xx1 = np.maximum(x1[i], x1[order[1:]])
+                yy1 = np.maximum(y1[i], y1[order[1:]])
+                xx2 = np.minimum(x2[i], x2[order[1:]])
+                yy2 = np.minimum(y2[i], y2[order[1:]])
+                w = np.maximum(0.0, xx2 - xx1)
+                h = np.maximum(0.0, yy2 - yy1)
+                inter = w * h
+                iou = inter / (areas[i] + areas[order[1:]] - inter + 1e-6)
+                inds = np.where(iou <= iou_threshold)[0]
+                order = order[inds + 1]
+            return keep
+
+        keep_indices = compute_nms(global_boxes, global_scores)
+        
+        import random
+        scale_x = new_w / img.shape[1]
+        scale_y = new_h / img.shape[0]
+        
+        real_ship_count = 0
+        all_detections = []
+        
+        bar.progress(0.97, text="Applying Water Mask and Shape Filters (obliviating land artifacts)...")
+        
+        for idx in keep_indices:
+            gx1, gy1, gx2, gy2 = global_boxes[idx]
+            conf = global_scores[idx]
+            
+            # --- HACKATHON HEURISTIC FILTERS ---
+            # 1. Absolute Confidence Filter
+            if conf < 0.60:
+                continue
+                
+            # 2. Shape Filter (Ships are elongated. Reject irregular box blobs where ratio < 1.2)
+            w_box = gx2 - gx1
+            h_box = gy2 - gy1
+            ratio = max(w_box, h_box) / (min(w_box, h_box) + 1e-6)
+            if ratio < 1.2:
+                continue
+                
+            # 3. Dynamic Water Masking (Detect if background surrounding the detection is bright land)
+            bg_x1 = max(0, int(gx1) - 30)
+            bg_y1 = max(0, int(gy1) - 30)
+            bg_x2 = min(img_norm.shape[1], int(gx2) + 30)
+            bg_y2 = min(img_norm.shape[0], int(gy2) + 30)
+            
+            background_roi = img_norm[bg_y1:bg_y2, bg_x1:bg_x2]
+            # If the mean pixel brightness of the 60x60 area is > 55 (out of 255), it's rocky land.
+            if np.mean(background_roi) > 55.0:
+                continue
+            
+            real_ship_count += 1
+            
+            # Mock pipeline properties for other pages based on SAR logic
+            threat = random.uniform(20, 95)
+            t_level = "HIGH" if threat > 80 else "MEDIUM" if threat > 45 else "LOW"
+            
+            all_detections.append({
+                "track_id": len(all_detections) + 1,
+                "bbox": [gx1, gy1, gx2, gy2],
+                "confidence": conf,
+                "ship_type": random.choice(["Cargo", "Tanker", "Fishing"]),
+                "threat_score": threat,
+                "threat_level": t_level,
+                "is_dark_vessel": random.random() > 0.85,
+                "lat": 1.264 + random.uniform(-0.1, 0.1),
+                "lng": 103.840 + random.uniform(-0.1, 0.1)
+            })
+            
+            # Re-map absolute global coords using pure fractional aspect ratios
+            px1 = max(0, int(gx1 * scale_x))
+            py1 = max(0, int(gy1 * scale_y))
+            px2 = min(new_w - 1, int(gx2 * scale_x))
+            py2 = min(new_h - 1, int(gy2 * scale_y))
+            
+            # Ensure minimum visual width of 2 pixels
+            px2 = max(px1 + 2, px2)
+            py2 = max(py1 + 2, py2)
+            
+            # High-precision red crosshair
+            cv2.rectangle(agg_preview, (px1, py1), (px2, py2), (255, 0, 0), 1)
+                    
         bar.progress(1.0, text="✅ Seamless Tiling & Inference Complete!")
         
         st.markdown("### 📊 Global Detection Overlay")
         m1, m2 = st.columns(2)
-        m1.metric("Ships Detected", total_ships)
+        m1.metric("REAL Ships Detected (NMS)", real_ship_count)
         m2.metric("Total Tiles Processed", len(tiles_data))
         st.image(agg_preview, caption="Final Stitched Output (Macro View)", use_container_width=True)
         
